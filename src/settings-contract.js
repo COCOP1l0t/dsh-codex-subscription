@@ -38,6 +38,9 @@ export const DEFAULT_SPEED_MODE = SPEED_MODE_STANDARD
 export const OUTPUT_VERBOSITY_FIELD = 'outputVerbosity'
 export const CUSTOM_INSTRUCTIONS_FIELD = 'customInstructions'
 export const CUSTOM_INSTRUCTIONS_LIMIT = 1500
+export const PROXY_URL_FIELD = 'proxyUrl'
+export const DEFAULT_PROXY_URL = ''
+export const MAX_PROXY_URL_LENGTH = 512
 export const OUTPUT_VERBOSITY_DEFAULT = 'default'
 export const OUTPUT_VERBOSITY_LOW = 'low'
 export const OUTPUT_VERBOSITY_MEDIUM = 'medium'
@@ -245,3 +248,22 @@ export const isAstraModel = modelId => typeof modelId === 'string' && /^gpt-6(?:
 export const supportsCodexFastMode = modelId => typeof modelId === 'string' && (
   /^gpt-5\.(?:5|6)(?:$|-)/u.test(modelId) || modelId === 'gpt-5.4' || /^gpt-6(?:$|[.-])/u.test(modelId)
 )
+
+export function parseProxyUrl(raw) {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed === '') return DEFAULT_PROXY_URL
+  if (trimmed.length > MAX_PROXY_URL_LENGTH || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) return undefined
+  const candidate = trimmed.includes('://') ? trimmed : `http://${trimmed}`
+  try {
+    const url = new URL(candidate)
+    if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(url.protocol) || url.hostname === '') return undefined
+    return url.pathname === '/' && !url.search && !url.hash
+      ? url.toString().replace(/\/$/u, '')
+      : url.toString()
+  } catch {
+    return undefined
+  }
+}
+
+export const normalizeProxyUrl = value => parseProxyUrl(value) ?? DEFAULT_PROXY_URL

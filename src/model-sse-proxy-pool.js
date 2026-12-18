@@ -1,5 +1,6 @@
 import diagnosticsChannel from 'node:diagnostics_channel'
-import { Pool, ProxyAgent } from 'undici'
+import { Pool } from 'undici'
+import { buildUndiciProxyAgent } from './proxy-agent.js'
 
 const IDLE_TIMEOUT_MS = 60_000
 const KEEP_ALIVE_TIMEOUT_MS = 60_000
@@ -21,8 +22,7 @@ export function createModelSseProxyPool({ createProxyAgent, onProtocol, idleTime
 
   const buildAgent = uri => {
     if (!usesDefaultAgentFactory) return createProxyAgent(uri)
-    return new ProxyAgent({
-      uri,
+    return buildUndiciProxyAgent(uri, {
       requestTls: { allowH2: true },
       connections: MAX_CONNECTIONS,
       keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,

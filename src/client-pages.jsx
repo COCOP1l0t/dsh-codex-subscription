@@ -11,13 +11,14 @@ import { RuntimeManagement } from './client-runtime-management.jsx'
 import { RemoteControlCard } from './client-remote-control.jsx'
 import { VoiceCallCard } from './client-voice-call.jsx'
 import { DiagnosticsCard } from './client-diagnostics.jsx'
+import { ProxyCard } from './client-proxy.jsx'
 import { StorageCard } from './client-storage.jsx'
 import {
   AccountFailoverPreference, AutoQuotaRetryPreference, CompactionPreference, ConnectorsPreference, ContextWindowPreference, InputImageDetailPreference, ModelCatalogStatus,
   PickerModelsPreference, QuickQuotaPreference, ReasoningCachePreference, ReasoningSummaryPreference, RetryPolicyPreference, SearchProviderPreference,
   StreamIdleTimeoutPreference, FetchOrderPreference,
 } from './client-preferences.jsx'
-import { CUSTOM_INSTRUCTIONS_FIELD, CUSTOM_INSTRUCTIONS_LIMIT, OUTPUT_VERBOSITY_DEFAULT, OUTPUT_VERBOSITY_FIELD, OUTPUT_VERBOSITY_HIGH, OUTPUT_VERBOSITY_LOW, OUTPUT_VERBOSITY_MEDIUM, QUICK_QUOTA_MODE_OFF, SPEED_SHORTCUT_FIELD, SPEED_SHORTCUT_STYLES, SPEED_MODE_FIELD, SPEED_MODE_FAST, SPEED_MODE_STANDARD, SPEED_MODE_ULTRAFAST } from './settings-contract.js'
+import { CUSTOM_INSTRUCTIONS_FIELD, CUSTOM_INSTRUCTIONS_LIMIT, OUTPUT_VERBOSITY_DEFAULT, OUTPUT_VERBOSITY_FIELD, OUTPUT_VERBOSITY_HIGH, OUTPUT_VERBOSITY_LOW, OUTPUT_VERBOSITY_MEDIUM, PROXY_URL_FIELD, QUICK_QUOTA_MODE_OFF, SPEED_SHORTCUT_FIELD, SPEED_SHORTCUT_STYLES, SPEED_MODE_FIELD, SPEED_MODE_FAST, SPEED_MODE_STANDARD, SPEED_MODE_ULTRAFAST } from './settings-contract.js'
 import { IMAGE_MODELS, imageModelLabel as modelLabel, isExperimentalImageModel } from './image-models.js'
 import { ImageChoice } from './image-preferences.jsx'
 import { useWebProviderForm, webProviderTitle } from './client-web-provider-settings.jsx'
@@ -64,6 +65,9 @@ export function FeatureOverview({ preference, t, go, webSettingsContext }) {
       onChange={next => set({ voiceCall: next ? 'on' : 'off' })} onMore={() => go('more')} />
     <FeatureRow t={t} title={t('featureRemoteTitle')} summary={t('featureRemoteSummary')} beta checked={snapshot.remoteControl === 'on'} disabled={!writable}
       onChange={next => set({ remoteControl: next ? 'on' : 'off' })} onMore={() => go('more')} />
+    <FeatureRow t={t} title={t('featureProxyTitle')} summary={t('featureProxySummary')}
+      status={snapshot.status === 'ready' ? (snapshot[PROXY_URL_FIELD] ? t('proxyStatusActive') : t('proxyStatusDefault')) : undefined}
+      onMore={() => go('more')} />
   </section>
 }
 
@@ -295,6 +299,7 @@ export function CreatePage({ preference, t }) {
 export function MorePage({ preference, rpc, t, diagnostics, active = true }) {
   const snapshot = usePreferenceSnapshot(preference)
   return <div className="codexSubscriptionAdvancedPreferences">
+    <ProxyCard preference={preference} rpc={rpc} snapshot={snapshot} t={t} />
     <RemoteControlCard rpc={rpc} preference={preference} snapshot={snapshot} t={t} active={active} />
     <VoiceCallCard rpc={rpc} preference={preference} snapshot={snapshot} t={t} />
     <StorageCard rpc={rpc} t={t} />

@@ -4,7 +4,7 @@
 // sends the agent's answers back for the voice to speak.
 // api.openai.com is where the side channel of a ChatGPT-created call answers; realtime.chatgpt.com is kept as the fallback.
 import { fedrampHeaders } from './account-vault.js'
-import { HttpsProxyAgent } from 'https-proxy-agent'
+import { createProxyHttpsAgent } from './proxy-agent.js'
 import { createVoiceQuestions } from './voice-questions.js'
 import { VOICE_TRANSCRIPT_LIMIT } from './voice-transcript-recovery.js'
 import { createVoiceResultDelivery } from './voice-result-delivery.js'
@@ -194,7 +194,7 @@ export function createRealtimeVoice(options) {
     handshake.throwIfAborted()
     return new Promise((resolve, reject) => {
       const connecting = new AbortController()
-      const agent = proxy ? new HttpsProxyAgent(proxy, { signal: connecting.signal }) : undefined
+      const agent = proxy ? createProxyHttpsAgent(proxy, { signal: connecting.signal }) : undefined
       const ws = new options.WebSocket(target.toString(), { headers, ...(agent ? { agent } : {}) })
       let settled = false
       const finish = () => {

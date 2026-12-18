@@ -3,17 +3,18 @@ import { createModelAttempt } from './model-attempt.js'
 import { diagnosticLog } from './diagnostic-log.js'
 import { createModelSseProxyPool } from './model-sse-proxy-pool.js'
 import {
+  normalizeConfiguredProxy,
   normalizeProxy,
   proxyFromEnvironment,
   resolveCodexOAuthProxy,
   resolveCodexProxy,
 } from './oauth-proxy.js'
+import { createProxyHttpsAgent } from './proxy-agent.js'
 import { request as httpsRequest } from 'node:https'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { promisify } from 'node:util'
 import { zstdDecompress } from 'node:zlib'
 
-import { HttpsProxyAgent } from 'https-proxy-agent'
 import WebSocket from 'ws'
 import { getGlobalDispatcher } from 'undici'
 
@@ -23,6 +24,8 @@ const decompressZstd = promisify(zstdDecompress)
 const CODEX_AUTH_HOST = 'auth.openai.com'
 const CODEX_SUBSCRIPTION_HOST = 'chatgpt.com'
 const CODEX_MODEL_SSE_PATH = '/backend-api/codex/responses'
+const CODEX_PROXY_PROBE_URL = `https://${CODEX_AUTH_HOST}/.well-known/openid-configuration`
+const CODEX_PROXY_PROBE_TIMEOUT_MS = 10_000
 const CODEX_WEBSOCKET_LIMIT_HEADER = 'x-codex-websocket-max-message-bytes'
 export const CODEX_WEBSOCKET_MESSAGE_TOO_LARGE = 'WebSocket request exceeds the advertised message size limit'
 const wireBytes = message => {
@@ -111,7 +114,7 @@ export function fetchThroughProxy(input, init, proxyUrl, tls = {}) {
     const request = httpsRequest(target, {
       method: init?.method ?? 'GET',
       headers: Object.fromEntries(headers.entries()),
-      agent: proxyUrl ? new HttpsProxyAgent(proxyUrl, { signal: init?.signal }) : undefined,
+      agent: proxyUrl ? createProxyHttpsAgent(proxyUrl, { signal: init?.signal }) : undefined,
       signal: init?.signal,
       ...(tls.ca ? { ca: tls.ca } : {}),
     }, response => {
@@ -264,7 +267,7 @@ export async function withCodexNetwork(run, options = {}) {
         }
         observe()
         const Socket = scope.options.WebSocket ?? WebSocket
-        const socket = new Socket(args[0], { ...args[1], ...(proxy ? { agent: new HttpsProxyAgent(proxy) } : {}) })
+        const socket = new Socket(args[0], { ...args[1], ...(proxy ? { agent: createProxyHttpsAgent(proxy) } : {}) })
         socket.once?.('open', () => scope.options.onModelWebSocketConnect?.())
         let maxMessageBytes
         if (url.pathname === CODEX_MODEL_SSE_PATH) {
@@ -351,6 +354,30 @@ function classifyTransportError(error) {
   if (/CERT_|TLS|SSL/u.test(code)) return 'tls'
   if (/ECONN|EPIPE|UND_ERR_SOCKET/u.test(code)) return 'connection'
   return 'network'
+}
+
+export async function probeCodexProxy(rawProxyUrl, options = {}) {
+  const proxyUrl = normalizeConfiguredProxy(rawProxyUrl)
+  if (!proxyUrl) return { ok: false, code: 'invalid' }
+  const timeoutMs = Number.isInteger(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : CODEX_PROXY_PROBE_TIMEOUT_MS
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
+  const targetUrl = options.targetUrl ?? CODEX_PROXY_PROBE_URL
+  const doFetch = options.fetchThroughProxy ?? fetchThroughProxy
+  const startedAt = Date.now()
+  try {
+    const response = await doFetch(targetUrl, { method: 'HEAD', signal }, proxyUrl)
+    try { await response.body?.cancel?.() } catch {}
+    const elapsedMs = Math.max(0, Date.now() - startedAt)
+    if (response.status === 407) return { ok: false, code: 'proxy-auth', status: 407, elapsedMs }
+    return { ok: true, status: response.status, elapsedMs }
+  } catch (error) {
+    if (options.signal?.aborted) throw options.signal.reason ?? error
+    if (timeoutSignal.aborted) return { ok: false, code: 'timeout' }
+    const message = String(error?.message ?? '')
+    if (error?.code === 'EPROXYAUTH' || error?.statusCode === 407 || /\b407\b/u.test(message)) return { ok: false, code: 'proxy-auth', status: 407 }
+    return { ok: false, code: classifyTransportError(error) }
+  }
 }
 
 const elapsedBucket = elapsed => elapsed < 1_000 ? 'under-1s' : elapsed < 5_000 ? '1-5s' : elapsed < 15_000 ? '5-15s' : 'over-15s'

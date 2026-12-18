@@ -4,7 +4,7 @@
 // one the ChatGPT desktop app speaks; OpenAI does not document third-party hosts.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { HttpsProxyAgent } from 'https-proxy-agent'
+import { createProxyHttpsAgent } from './proxy-agent.js'
 import { fedrampHeaders } from './account-vault.js'
 import { diagnosticLog } from './diagnostic-log.js'
 import { resolveCodexOAuthProxy } from './oauth-network.js'
@@ -431,7 +431,7 @@ export function createRemoteControlRelay(options) {
       // Agent CONNECT precedes ws's own handshake timer. Own that socket too,
       // so a silent proxy cannot retain a connection after stop or timeout.
       const connecting = new AbortController()
-      const agent = proxy ? new HttpsProxyAgent(proxy, { signal: connecting.signal }) : undefined
+      const agent = proxy ? createProxyHttpsAgent(proxy, { signal: connecting.signal }) : undefined
       const ws = new options.WebSocket(endpoints.websocket.toString(), {
         handshakeTimeout: REQUEST_TIMEOUT_MS,
         ...(agent ? { agent } : {}),

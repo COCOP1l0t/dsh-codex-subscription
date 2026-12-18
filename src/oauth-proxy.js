@@ -16,6 +16,18 @@ export function normalizeProxy(raw) {
   }
 }
 
+export function normalizeConfiguredProxy(raw) {
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined
+  const value = raw.trim().includes('://') ? raw.trim() : `http://${raw.trim()}`
+  try {
+    const url = new URL(value)
+    if (!['http:', 'https:', 'socks5:', 'socks5h:'].includes(url.protocol) || url.hostname === '') return undefined
+    return url.toString()
+  } catch {
+    return undefined
+  }
+}
+
 const stripBrackets = host => (host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host)
 const defaultPortOf = target => target.port || (target.protocol === 'http:' ? '80' : '443')
 
@@ -93,6 +105,9 @@ export async function resolveCodexOAuthProxy(options = {}) {
 
 export async function resolveCodexProxy(options = {}) {
   const target = options.target ?? new URL(`https://${CODEX_AUTH_HOST}/`)
+  const configuredRaw = typeof options.proxyUrl === 'function' ? options.proxyUrl() : options.proxyUrl
+  const configured = normalizeConfiguredProxy(configuredRaw)
+  if (configured) return { url: configured, source: 'proxy' }
   const env = options.env ?? process.env
   if (bypassesProxy(target.hostname.toLowerCase(), defaultPortOf(target), env.NO_PROXY ?? env.no_proxy)) {
     return { url: undefined, source: 'bypass' }

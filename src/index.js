@@ -37,7 +37,7 @@ import { OriginalImageStore } from './image-original-store.js'
 import { watchImageTool } from './image-tool-registration.js'
 import { CodexLoginCoordinator, createCodexRpcHandler } from './login-coordinator.js'
 import { createOfficialModelCatalog, latestCodexLuna, withModelCatalogReady } from './model-catalog.js'
-import { createCodexNetworkTransport, resolveCodexOAuthProxy } from './oauth-network.js'
+import { createCodexNetworkTransport, probeCodexProxy, resolveCodexOAuthProxy } from './oauth-network.js'
 import { createModels, openaiCodexProvider, openaiCodexSubscriptionProvider } from './pi-ai-runtime.js'
 import { createPlanHistoryReader } from './plan-history.js'
 import { registerPluginFailoverWiring } from './plugin-failover-wiring.js'
@@ -61,13 +61,13 @@ import {
   CONTEXT_MODE_FIELD, CUSTOM_CONTEXT_MODEL_CAPS, CUSTOM_CONTEXT_MODEL_DEFAULTS,
   CUSTOM_CONTEXT_MODEL_FIELDS, CUSTOM_CONTEXT_WINDOW_FIELD, CUSTOM_INSTRUCTIONS_FIELD,
   CUSTOM_INSTRUCTIONS_LIMIT, DEFAULT_ACCOUNT_FAILOVER, DEFAULT_AUTO_QUOTA_RETRY,
-  DEFAULT_CONNECTOR_ACCOUNT, DEFAULT_CUSTOM_CONTEXT_WINDOW, DEFAULT_REASONING_EFFORT_FIELD,
+  DEFAULT_CONNECTOR_ACCOUNT, DEFAULT_CUSTOM_CONTEXT_WINDOW, DEFAULT_PROXY_URL, DEFAULT_REASONING_EFFORT_FIELD,
   DISABLED_MODELS_FIELD, INPUT_IMAGE_DETAIL_FIELD, LEGACY_QUICK_QUOTA_FIELD,
-  MAX_CONNECTOR_ACCOUNT_LENGTH, QUICK_QUOTA_MODE_FIELD, QUICK_QUOTA_MODE_FORECAST,
+  MAX_CONNECTOR_ACCOUNT_LENGTH, MAX_PROXY_URL_LENGTH, PROXY_URL_FIELD, QUICK_QUOTA_MODE_FIELD, QUICK_QUOTA_MODE_FORECAST,
   REASONING_SUMMARY_FIELD, RETRY_POLICY_FIELD,
   SPEED_MODE_FIELD, STREAM_IDLE_TIMEOUT_MINUTES_FIELD, normalizeConnectorMode,
   normalizeContextMode, normalizeCustomContextWindow, normalizeDefaultReasoningEffort,
-  normalizeDisabledModels, normalizeQuickQuotaMode, normalizeRetryPolicy,
+  normalizeDisabledModels, normalizeProxyUrl, normalizeQuickQuotaMode, normalizeRetryPolicy,
   normalizeStreamIdleTimeoutMinutes,
 } from './settings-contract.js'
 import { createSketchAgentBridge } from './sketch-agent-bridge.js'
@@ -120,6 +120,7 @@ const settingsFields = {
   [AUTO_QUOTA_RETRY_FIELD]: z.boolean().default(DEFAULT_AUTO_QUOTA_RETRY),
   [ACCOUNT_FAILOVER_FIELD]: z.boolean().default(DEFAULT_ACCOUNT_FAILOVER),
   [CUSTOM_INSTRUCTIONS_FIELD]: z.string().max(CUSTOM_INSTRUCTIONS_LIMIT).default(''),
+  [PROXY_URL_FIELD]: z.string().max(MAX_PROXY_URL_LENGTH).default(DEFAULT_PROXY_URL),
   subagentDefaultModel: z.transform(z.string().max(80), normalizeSubagentModel).default(''),
   [CONNECTOR_ACCOUNT_FIELD]: z.string().max(MAX_CONNECTOR_ACCOUNT_LENGTH).default(DEFAULT_CONNECTOR_ACCOUNT),
   ...Object.fromEntries(Object.entries(PREFERENCE_FIELDS).map(([field, rule]) => [field, rule.default === undefined ? z.union(rule.choices) : z.union(rule.choices).default(rule.default)])),
@@ -145,7 +146,10 @@ export function apply(ctx, config = {}) {
   if (!process.env.NODE_TEST_CONTEXT) diagnosticLog.attach(dshHomePath('state', 'codex-subscription', 'diagnostic-log.jsonl'))
   diagnosticLog.info('plugin', `loaded ${PACKAGE_VERSION}`, `DSH ${hostDshVersion() ?? 'unknown'}, node ${process.version}, ${process.platform}`)
   setAuthFailureLogger((message, detail) => diagnosticLog.error('auth', message, detail))
+  const resolveConfiguredProxyUrl = () => normalizeProxyUrl(settings.get()[PROXY_URL_FIELD])
+  const resolveSubscriptionProxy = (options = {}) => resolveCodexOAuthProxy({ ...options, proxyUrl: resolveConfiguredProxyUrl })
   const network = createCodexNetworkTransport({
+    proxyUrl: resolveConfiguredProxyUrl,
     onModelProxyProtocol: event => diagnosticLog.info('model-connection', `socket #${event.socketId} ${event.protocol} request #${event.requestNumber}`),
   })
   ctx.effect(() => () => network.dispose(), 'codex-subscription: model SSE proxy pool')
@@ -205,7 +209,17 @@ export function apply(ctx, config = {}) {
     return () => { disposePersistent(); dispose(); ctx.llm.emitAdaptersUpdated?.() }
   }, 'codex-subscription: execution presets'))
 
-  const connection = createSubscriptionConnection({ resolveMode: () => settings.get().connectionMode })
+  const connection = createSubscriptionConnection({ resolveMode: () => settings.get().connectionMode, resolveProxy: resolveSubscriptionProxy })
+  ctx.effect(() => {
+    let currentProxy = resolveConfiguredProxyUrl()
+    return settings.watch(value => {
+      const nextProxy = normalizeProxyUrl(value?.[PROXY_URL_FIELD])
+      if (nextProxy === currentProxy) return
+      currentProxy = nextProxy
+      connection.dispose({ drain: true })
+      network.drainModelProxyPool?.()
+    })
+  }, 'codex-subscription: proxy pool rotation')
   const requestAccountBySession = new Map()
   // The settings surface edits DSH's own default model instead of keeping a
   // second copy, so every new conversation opens on what the user selected.
@@ -397,6 +411,7 @@ export function apply(ctx, config = {}) {
       maintenance: runtimeManagement.blocked,
       defaults: subagentDefaults,
       parentSpeed,
+      resolveProxy: resolveSubscriptionProxy,
       modelMetadata: async (id, signal) => {
         if (!subagentCatalog.metadata(id)) await subagentCatalog.refresh({ signal }).catch(() => signal.throwIfAborted())
         return subagentCatalog.metadata(id)
@@ -605,7 +620,7 @@ export function apply(ctx, config = {}) {
       recovery: createVoiceTranscriptRecovery(dshHomePath('state', 'codex-subscription', 'voice-transcript-recovery')),
       resultStore: createVoiceResultStore(dshHomePath('state', 'codex-subscription', 'voice-results')),
       flushSession: session => ctx.get?.('sessions')?.flush?.(session),
-      resolveProxy: resolveCodexOAuthProxy,
+      resolveProxy: resolveSubscriptionProxy,
       fetch: (input, init) => network.fetch('voice', input, init),
       credentials: signal => readSubscriptionCredentials(resolveAuth, options => store.read(PROVIDER, { ...options, signal }), signal),
       classifyHangUp: createVoiceHangupClassifier({
@@ -620,6 +635,7 @@ export function apply(ctx, config = {}) {
     credentials: signal => readSubscriptionCredentials(resolveAuth, options => store.read(PROVIDER, { ...options, signal }), signal),
     WebSocket,
     fetch: (input, init) => network.fetch('remote', input, init),
+    resolveProxy: resolveSubscriptionProxy,
     stateFile: dshHomePath('state', 'codex-subscription', 'remote-control.json'),
     debugFile: dshHomePath('state', 'codex-subscription', 'remote-debug.jsonl'),
     hostName: `DSH (${hostname()})`,
@@ -764,6 +780,7 @@ export function apply(ctx, config = {}) {
     closeConnections: () => { connection.dispose(); network.drainModelProxyPool?.() },
     originalImages,
     resolveInheritedOriginal: (sessionId, assetId) => inheritedOriginalImageRef(ctx.get?.('sessions')?.get?.(sessionId), assetId),
+    testProxy: (proxyUrl, signal) => probeCodexProxy(proxyUrl, { signal }),
   })
   const handler = diagnosticOperations.wrap((endpoint, payload, signal) => endpoint.startsWith('sketch/') ? sketchBridge.rpc(endpoint, payload) : subscriptionHandler(endpoint, payload, signal))
 

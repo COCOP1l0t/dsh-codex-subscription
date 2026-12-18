@@ -501,5 +501,13 @@ a.codexVoiceCall{display:flex;align-items:center;justify-content:center;box-sizi
 .codexSubscriptionHealthValue{color:var(--dsw-alias-label-primary);font-weight:500}
 .codexSubscriptionHealthItem[data-status=warn]{border-color:var(--dsw-alias-state-warning-primary,#d97706)}
 .codexSubscriptionHealthItem[data-status=warn] .codexSubscriptionHealthValue{color:var(--dsw-alias-state-warning-primary,#d97706)}
+.codexSubscriptionProxy{display:grid;gap:8px;font-size:13px}
+.codexSubscriptionProxyHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.codexSubscriptionProxyHead h3{margin:0}
+.codexSubscriptionProxyRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.codexSubscriptionProxyRow input{box-sizing:border-box;flex:1 1 240px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm,8px);background:transparent;color:inherit;font:inherit}
+.codexSubscriptionProxyRow input:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.codexSubscriptionProxyRow input[aria-invalid=true]{border-color:var(--dsw-alias-state-error-primary,#d92d20)}
+.codexSubscriptionProxyStatus{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
 @media(prefers-reduced-motion:reduce){.dcsSwitch>span{transition:none}}
 `

@@ -12,9 +12,11 @@ import {
   DISABLED_MODELS_FIELD,
   MAX_CONNECTOR_ACCOUNT_LENGTH,
   OUTPUT_VERBOSITY_FIELD,
+  PROXY_URL_FIELD,
   SPEED_MODE_FIELD,
   normalizeCustomContextWindow,
   normalizeDisabledModels,
+  parseProxyUrl,
 } from './settings-contract.js'
 import { FETCH_ORDER_FIELD, FETCH_ORDER_RELOAD_REQUIRED, validateFetchOrder } from './fetch-order.js'
 import { normalizeSubagentModel } from './subagent-defaults.js'
@@ -88,6 +90,13 @@ function buildPreferencePatch(payload) {
       return { error: publicError('internal', 'Invalid custom instructions preference') }
     }
     patch[CUSTOM_INSTRUCTIONS_FIELD] = instructions
+  }
+  if (Object.hasOwn(payload ?? {}, PROXY_URL_FIELD)) {
+    const normalized = parseProxyUrl(payload[PROXY_URL_FIELD])
+    if (normalized === undefined) {
+      return { error: publicError('invalid-input', 'Invalid proxy URL. Use an http://, https://, socks5://, or socks5h:// proxy address.') }
+    }
+    patch[PROXY_URL_FIELD] = normalized
   }
   if (Object.hasOwn(payload ?? {}, DISABLED_MODELS_FIELD)) {
     const disabled = payload[DISABLED_MODELS_FIELD]
@@ -184,6 +193,7 @@ export function createSubscriptionRpcHandler({
   closeConnections,
   onAccountChanged,
   onCleanupFailure,
+  testProxy,
 }) {
   const handleNativeVoice = (action, payload, signal) => rpcAction(signal, async () => {
     if (!nativeVoice) return publicError('voice-native-unavailable', 'Native voice is unavailable')
@@ -453,6 +463,15 @@ export function createSubscriptionRpcHandler({
 
     'preferences/status': (payload, signal) => handlePreferences('preferences/status', payload, signal),
     'preferences/update': (payload, signal) => handlePreferences('preferences/update', payload, signal),
+    'proxy/test': (payload, signal) => rpcAction(signal, async () => {
+      if (typeof testProxy !== 'function') return publicError('unavailable', 'Proxy testing is unavailable')
+      const raw = Object.hasOwn(payload ?? {}, PROXY_URL_FIELD)
+        ? payload[PROXY_URL_FIELD]
+        : preferences?.status?.()?.[PROXY_URL_FIELD]
+      const normalized = parseProxyUrl(raw)
+      if (!normalized) return publicError('invalid-input', 'Enter a valid http://, https://, socks5://, or socks5h:// proxy URL first.')
+      return ok(await testProxy(normalized, signal))
+    }, () => publicError('operation-error', 'Could not test the proxy connection')),
 
     usage: (payload, signal) => rpcAction(signal, async () =>
       ok(await usageReader.read({ force: payload?.force === true, signal })),
